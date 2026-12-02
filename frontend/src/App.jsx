@@ -1,0 +1,52 @@
+import { useEffect, useState } from "react";
+
+export default function App() {
+  const [apiStatus, setApiStatus] = useState("checking");
+
+  useEffect(() => {
+    let active = true;
+
+    fetch("/api/health")
+      .then((response) => {
+        if (!response.ok) {
+          throw new Error(`Health check failed with status ${response.status}`);
+        }
+        return response.json();
+      })
+      .then((data) => {
+        if (active) setApiStatus(data.status === "ok" ? "connected" : "unavailable");
+      })
+      .catch(() => {
+        if (active) setApiStatus("unavailable");
+      });
+
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  return (
+    <main className="page">
+      <section className="welcome-card" aria-labelledby="page-title">
+        <div className="brand-mark" aria-hidden="true">
+          SO
+        </div>
+        <p className="eyebrow">SHIFT MANAGEMENT, SIMPLIFIED</p>
+        <h1 id="page-title">Welcome to ShiftOptimizer</h1>
+        <p className="intro">
+          A clearer way to plan work, share availability, and build schedules
+          that work for everyone.
+        </p>
+        <div className="status" role="status" aria-live="polite">
+          <span
+            className={`status-dot ${apiStatus === "connected" ? "is-connected" : ""}`}
+            aria-hidden="true"
+          />
+          {apiStatus === "checking" && "Connecting to the API…"}
+          {apiStatus === "connected" && "API connected"}
+          {apiStatus === "unavailable" && "API unavailable"}
+        </div>
+      </section>
+    </main>
+  );
+}

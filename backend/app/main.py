@@ -1,0 +1,28 @@
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+
+from fastapi import FastAPI
+
+from app.supabase import create_supabase_client
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+    app.state.supabase = create_supabase_client()
+    yield
+
+
+app = FastAPI(title="ShiftOptimizer API", lifespan=lifespan)
+
+
+@app.get("/api/health")
+def health_check() -> dict[str, str]:
+    return {
+        "status": "ok",
+        "service": "ShiftOptimizer API",
+        "supabase": (
+            "configured"
+            if getattr(app.state, "supabase", None) is not None
+            else "not_configured"
+        ),
+    }

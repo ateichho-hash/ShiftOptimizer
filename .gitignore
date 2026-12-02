@@ -214,6 +214,10 @@ tempCodeRunnerFile.py
 # PyPI configuration file
 .pypirc
 
+# JavaScript dependencies and build output
+node_modules/
+dist/
+
 # Marimo
 marimo/_static/
 marimo/_lsp/
