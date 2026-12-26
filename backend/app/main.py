@@ -26,3 +26,16 @@ def health_check() -> dict[str, str]:
             else "not_configured"
         ),
     }
+
+
+@app.get("/api/greeting")
+def greeting() -> dict[str, str]:
+    supabase_status = (
+        "configured"
+        if getattr(app.state, "supabase", None) is not None
+        else "not_configured"
+    )
+    return {
+        "message": "Hello from ShiftOptimizer API (Yuval's test)",
+        "supabase": supabase_status,
+    }
