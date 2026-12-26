@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 
 export default function App() {
   const [apiStatus, setApiStatus] = useState("checking");
+  const [greeting, setGreeting] = useState("");
 
   useEffect(() => {
     let active = true;
@@ -18,6 +19,17 @@ export default function App() {
       })
       .catch(() => {
         if (active) setApiStatus("unavailable");
+      });
+
+    fetch("/api/greeting")
+      .then((response) => (response.ok ? response.json() : null))
+      .then((data) => {
+        if (active && data?.message) {
+          setGreeting(`${data.message} | Supabase: ${data.supabase}`);
+        }
+      })
+      .catch(() => {
+        if (active) setGreeting("");
       });
 
     return () => {
@@ -46,6 +58,11 @@ export default function App() {
           {apiStatus === "connected" && "API connected"}
           {apiStatus === "unavailable" && "API unavailable"}
         </div>
+        {greeting && (
+          <p className="intro" style={{ marginTop: "12px", fontSize: "0.9rem" }}>
+            {greeting}
+          </p>
+        )}
       </section>
     </main>
   );
