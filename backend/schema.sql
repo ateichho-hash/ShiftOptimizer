@@ -33,3 +33,12 @@ CREATE TABLE IF NOT EXISTS public.shift_requirements (
     created_at timestamp with time zone DEFAULT timezone('utc'::text, now()) NOT NULL,
     UNIQUE (shift_id, role_id)
 );
+-- 4. Mapping between employees (profiles) and business roles (shift_role)
+CREATE TABLE IF NOT EXISTS public.employee_roles (
+    id uuid DEFAULT gen_random_uuid() PRIMARY KEY,
+    business_id text NOT NULL,
+    profile_id uuid NOT NULL,
+    role_id uuid NOT NULL REFERENCES public.roles(id) ON DELETE CASCADE,
+    created_at timestamp with time zone DEFAULT timezone('utc'::text, now()) NOT NULL,
+    UNIQUE (profile_id, role_id)
+);
