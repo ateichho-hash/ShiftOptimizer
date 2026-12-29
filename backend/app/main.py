@@ -4,6 +4,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 
 from app.supabase import create_supabase_client
+from app.shifts import router as shifts_router
 
 
 @asynccontextmanager
@@ -13,6 +14,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 
 
 app = FastAPI(title="ShiftOptimizer API", lifespan=lifespan)
+app.include_router(shifts_router)
 
 
 @app.get("/api/health")
