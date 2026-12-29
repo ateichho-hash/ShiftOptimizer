@@ -1,36 +1,68 @@
 import { useEffect, useState } from "react";
 
 const DAYS = [
-  "ראשון",
-  "שני",
-  "שלישי",
-  "רביעי",
-  "חמישי",
-  "שישי",
-  "שבת",
+  "Sunday",
+  "Monday",
+  "Tuesday",
+  "Wednesday",
+  "Thursday",
+  "Friday",
+  "Saturday",
 ];
-
 const BUSINESS_ID = "default-business";
 
-function getCurrentSunday() {
+// Returns YYYY-MM-DD for Sunday of the current week (offsetWeeks = 0) or next week (1)
+function getWeekStart(offsetWeeks = 0) {
   const d = new Date();
-  const diff = d.getDate() - d.getDay();
-  const sunday = new Date(d.setDate(diff));
+  const diff = d.getDate() - d.getDay() + offsetWeeks * 7;
+  const sunday = new Date(d.getFullYear(), d.getMonth(), diff);
   return sunday.toISOString().slice(0, 10);
+}
+
+// Formats a date range (Sunday to Saturday) from a YYYY-MM-DD week start
+function formatWeekRange(weekStartStr) {
+  const [y, m, d] = weekStartStr.split("-").map(Number);
+  const start = new Date(y, m - 1, d);
+  const end = new Date(y, m - 1, d + 6);
+  const fmt = (dt) =>
+    `${String(dt.getDate()).padStart(2, "0")}/${String(
+      dt.getMonth() + 1
+    ).padStart(2, "0")}/${dt.getFullYear()}`;
+  return `${fmt(start)} – ${fmt(end)}`;
+}
+
+// Helper to build a map { [role_id]: count } from shift_requirements array
+function buildReqMap(roles, existingReqs = []) {
+  const map = {};
+  roles.forEach((r) => {
+    map[r.id] = 0;
+  });
+  existingReqs.forEach((req) => {
+    map[req.role_id] = req.required_count;
+  });
+  return map;
 }
 
 export default function ShiftsAndRoles() {
   const [roles, setRoles] = useState([]);
   const [newRoleName, setNewRoleName] = useState("");
-  const [weekStart, setWeekStart] = useState(getCurrentSunday());
+  const [editingRoleId, setEditingRoleId] = useState(null);
+  const [editingRoleName, setEditingRoleName] = useState("");
+
+  const [weekOffset, setWeekOffset] = useState(0); // 0 = current week, 1 = next week
+  const weekStart = getWeekStart(weekOffset);
   const [shifts, setShifts] = useState([]);
 
+  // New shift form state
   const [dayOfWeek, setDayOfWeek] = useState(0);
   const [shiftType, setShiftType] = useState("בוקר");
   const [startTime, setStartTime] = useState("08:00");
   const [endTime, setEndTime] = useState("16:00");
-  const [reqRoleId, setReqRoleId] = useState("");
-  const [reqCount, setReqCount] = useState(1);
+  const [newShiftReqs, setNewShiftReqs] = useState({});
+
+  // Edit shift state
+  const [editingShiftId, setEditingShiftId] = useState(null);
+  const [editShiftForm, setEditShiftForm] = useState(null);
 
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
@@ -41,9 +73,13 @@ export default function ShiftsAndRoles() {
       if (!res.ok) throw new Error("Failed to load roles");
       const data = await res.json();
       setRoles(data);
-      if (data.length > 0 && !reqRoleId) {
-        setReqRoleId(data[0].id);
-      }
+      setNewShiftReqs((prev) => {
+        const next = { ...prev };
+        data.forEach((r) => {
+          if (next[r.id] === undefined) next[r.id] = 0;
+        });
+        return next;
+      });
     } catch (err) {
       setError(err.message);
     }
@@ -67,14 +103,21 @@ export default function ShiftsAndRoles() {
   }, []);
 
   useEffect(() => {
+    setEditingShiftId(null);
+    setEditShiftForm(null);
     loadShifts(weekStart);
   }, [weekStart]);
+
+  // --- Role Handlers (shift_role) ---
 
   async function handleAddRole(e) {
     e.preventDefault();
     setError("");
     setMessage("");
-    if (!newRoleName.trim()) return;
+    if (!newRoleName.trim()) {
+      setError("יש להזין שם תפקיד.");
+      return;
+    }
 
     try {
       const res = await fetch("/api/roles", {
@@ -95,17 +138,69 @@ export default function ShiftsAndRoles() {
     }
   }
 
-  async function handleDeleteRole(id) {
+  async function handleSaveRoleEdit(roleId) {
     setError("");
     setMessage("");
+    if (!editingRoleName.trim()) {
+      setError("שם התפקיד לא יכול להיות ריק.");
+      return;
+    }
+
     try {
-      const res = await fetch(`/api/roles/${id}`, { method: "DELETE" });
-      if (!res.ok) throw new Error("Failed to delete role");
-      setMessage("התפקיד נמחק");
+      const res = await fetch(
+        `/api/roles/${roleId}?business_id=${BUSINESS_ID}`,
+        {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ name: editingRoleName.trim() }),
+        }
+      );
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.detail || "Failed to update role");
+      setEditingRoleId(null);
+      setEditingRoleName("");
+      setMessage(`התפקיד עודכן ל-"${data.name}"`);
       loadRoles();
+      loadShifts(weekStart);
     } catch (err) {
       setError(err.message);
     }
+  }
+
+  async function handleDeactivateRole(id) {
+    setError("");
+    setMessage("");
+    try {
+      const res = await fetch(`/api/roles/${id}?business_id=${BUSINESS_ID}`, {
+        method: "DELETE",
+      });
+      if (!res.ok) throw new Error("Failed to deactivate role");
+      setMessage("התפקיד סומן כלא פעיל (נשמר בהיסטוריה)");
+      loadRoles();
+      loadShifts(weekStart);
+    } catch (err) {
+      setError(err.message);
+    }
+  }
+
+  // --- Shift Validation & Handlers ---
+
+  function validateShift(form) {
+    if (!form.shift_type || !form.shift_type.trim()) {
+      return "יש להזין סוג משמרת.";
+    }
+    if (!form.start_time || !form.end_time) {
+      return "יש לבחור שעת התחלה ושעת סיום.";
+    }
+    if (form.start_time >= form.end_time) {
+      return "שעת הסיום חייבת להיות מאוחרת משעת ההתחלה.";
+    }
+    for (const req of form.requirements) {
+      if (!Number.isInteger(req.required_count) || req.required_count < 1) {
+        return "כמות העובדים הנדרשת לכל תפקיד חייבת להיות מספר שלם >= 1.";
+      }
+    }
+    return null;
   }
 
   async function handleAddShift(e) {
@@ -113,23 +208,34 @@ export default function ShiftsAndRoles() {
     setError("");
     setMessage("");
 
-    const requirements = reqRoleId
-      ? [{ role_id: reqRoleId, required_count: Number(reqCount) }]
-      : [];
+    const requirements = roles
+      .map((r) => ({
+        role_id: r.id,
+        required_count: Number(newShiftReqs[r.id] || 0),
+      }))
+      .filter((r) => r.required_count > 0);
+
+    const payload = {
+      business_id: BUSINESS_ID,
+      week_start: weekStart,
+      day_of_week: Number(dayOfWeek),
+      shift_type: shiftType.trim(),
+      start_time: startTime,
+      end_time: endTime,
+      requirements,
+    };
+
+    const validationError = validateShift(payload);
+    if (validationError) {
+      setError(validationError);
+      return;
+    }
 
     try {
       const res = await fetch("/api/shifts", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          business_id: BUSINESS_ID,
-          week_start: weekStart,
-          day_of_week: Number(dayOfWeek),
-          shift_type: shiftType.trim(),
-          start_time: startTime,
-          end_time: endTime,
-          requirements,
-        }),
+        body: JSON.stringify(payload),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.detail || "Failed to create shift");
@@ -140,209 +246,23 @@ export default function ShiftsAndRoles() {
     }
   }
 
-  async function handleDeleteShift(id) {
+  function startEditShift(shift) {
     setError("");
     setMessage("");
-    try {
-      const res = await fetch(`/api/shifts/${id}`, { method: "DELETE" });
-      if (!res.ok) throw new Error("Failed to delete shift");
-      setMessage("המשמרת נמחקה");
-      loadShifts(weekStart);
-    } catch (err) {
-      setError(err.message);
-    }
+    setEditingShiftId(shift.id);
+    setEditShiftForm({
+      shift_type: shift.shift_type,
+      start_time: shift.start_time.slice(0, 5),
+      end_time: shift.end_time.slice(0, 5),
+      reqMap: buildReqMap(roles, shift.shift_requirements || []),
+    });
   }
 
-  return (
-    <section
-      style={{
-        marginTop: "32px",
-        padding: "20px",
-        borderRadius: "12px",
-        background: "rgba(255,255,255,0.06)",
-        textAlign: "right",
-        direction: "rtl",
-      }}
-    >
-      <h2>ניהול תפקידים ומשמרות שבועיות</h2>
+  async function handleSaveShiftEdit(shiftId) {
+    setError("");
+    setMessage("");
 
-      {message && (
-        <p style={{ color: "#4ade80", margin: "8px 0" }}>{message}</p>
-      )}
-      {error && <p style={{ color: "#f87171", margin: "8px 0" }}>{error}</p>}
-
-      {/* תפקידים */}
-      <div style={{ marginTop: "20px" }}>
-        <h3>תפקידים (Roles)</h3>
-        <form
-          onSubmit={handleAddRole}
-          style={{ display: "flex", gap: "8px", marginTop: "8px" }}
-        >
-          <input
-            type="text"
-            placeholder="שם תפקיד חדש (למשל מלצר)"
-            value={newRoleName}
-            onChange={(e) => setNewRoleName(e.target.value)}
-            style={{ padding: "8px", flex: 1 }}
-          />
-          <button type="submit" style={{ padding: "8px 16px" }}>
-            הוסף תפקיד
-          </button>
-        </form>
-
-        <ul style={{ listStyle: "none", padding: 0, marginTop: "12px" }}>
-          {roles.map((r) => (
-            <li
-              key={r.id}
-              style={{
-                display: "flex",
-                justifyContent: "space-between",
-                alignItems: "center",
-                padding: "6px 0",
-                borderBottom: "1px solid rgba(255,255,255,0.1)",
-              }}
-            >
-              <span>{r.name}</span>
-              <button
-                type="button"
-                onClick={() => handleDeleteRole(r.id)}
-                style={{ padding: "4px 10px" }}
-              >
-                מחק
-              </button>
-            </li>
-          ))}
-        </ul>
-      </div>
-
-      {/* משמרות שבועיות */}
-      <div style={{ marginTop: "28px" }}>
-        <h3>משמרות שבועיות (Weekly Shifts)</h3>
-        <label style={{ display: "block", margin: "8px 0" }}>
-          תחילת שבוע:{" "}
-          <input
-            type="date"
-            value={weekStart}
-            onChange={(e) => setWeekStart(e.target.value)}
-            style={{ padding: "6px" }}
-          />
-        </label>
-
-        <form
-          onSubmit={handleAddShift}
-          style={{
-            display: "grid",
-            gridTemplateColumns: "repeat(auto-fit, minmax(120px, 1fr))",
-            gap: "8px",
-            marginTop: "12px",
-          }}
-        >
-          <select
-            value={dayOfWeek}
-            onChange={(e) => setDayOfWeek(e.target.value)}
-            style={{ padding: "6px" }}
-          >
-            {DAYS.map((day, idx) => (
-              <option key={idx} value={idx}>
-                יום {day}
-              </option>
-            ))}
-          </select>
-
-          <input
-            type="text"
-            placeholder="סוג משמרת"
-            value={shiftType}
-            onChange={(e) => setShiftType(e.target.value)}
-            style={{ padding: "6px" }}
-          />
-
-          <input
-            type="time"
-            value={startTime}
-            onChange={(e) => setStartTime(e.target.value)}
-            style={{ padding: "6px" }}
-          />
-
-          <input
-            type="time"
-            value={endTime}
-            onChange={(e) => setEndTime(e.target.value)}
-            style={{ padding: "6px" }}
-          />
-
-          <select
-            value={reqRoleId}
-            onChange={(e) => setReqRoleId(e.target.value)}
-            style={{ padding: "6px" }}
-          >
-            <option value="">ללא דרישת תפקיד</option>
-            {roles.map((r) => (
-              <option key={r.id} value={r.id}>
-                {r.name}
-              </option>
-            ))}
-          </select>
-
-          <input
-            type="number"
-            min="1"
-            value={reqCount}
-            onChange={(e) => setReqCount(e.target.value)}
-            style={{ padding: "6px" }}
-          />
-
-          <button type="submit" style={{ padding: "8px 16px" }}>
-            הוסף משמרת
-          </button>
-        </form>
-
-        <div style={{ marginTop: "16px" }}>
-          {shifts.length === 0 ? (
-            <p>אין משמרות מוגדרות לשבוע זה.</p>
-          ) : (
-            shifts.map((s) => (
-              <div
-                key={s.id}
-                style={{
-                  display: "flex",
-                  justifyContent: "space-between",
-                  alignItems: "center",
-                  padding: "10px",
-                  marginBottom: "8px",
-                  borderRadius: "8px",
-                  background: "rgba(255,255,255,0.05)",
-                }}
-              >
-                <div>
-                  <strong>
-                    יום {DAYS[s.day_of_week]} — {s.shift_type}
-                  </strong>{" "}
-                  ({s.start_time.slice(0, 5)}–{s.end_time.slice(0, 5)})
-                  {s.shift_requirements?.length > 0 && (
-                    <div style={{ fontSize: "0.9rem", opacity: 0.85 }}>
-                      דרישה:{" "}
-                      {s.shift_requirements
-                        .map(
-                          (req) =>
-                            `${req.roles?.name || "תפקיד"}: ${req.required_count}`
-                        )
-                        .join(", ")}
-                    </div>
-                  )}
-                </div>
-                <button
-                  type="button"
-                  onClick={() => handleDeleteShift(s.id)}
-                  style={{ padding: "4px 10px" }}
-                >
-                  מחק
-                </button>
-              </div>
-            ))
-          )}
-        </div>
-      </div>
-    </section>
-  );
-}
+    const requirements = roles
+      .map((r) => ({
+        role_id: r.id,
+        required_count: Number(editShiftForm.reqMap
