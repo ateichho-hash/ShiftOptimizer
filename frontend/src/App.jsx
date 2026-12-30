@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import ShiftsAndRoles from "./ShiftsAndRoles";
 
 export default function App() {
   const [apiStatus, setApiStatus] = useState("checking");
@@ -63,6 +64,8 @@ export default function App() {
             {greeting}
           </p>
         )}
+        <ShiftsAndRoles />
+
       </section>
     </main>
   );
